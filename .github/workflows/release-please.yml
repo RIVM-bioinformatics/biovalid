@@ -9,9 +9,7 @@ on:
       - main
 
 permissions:
-  contents: write
-  pull-requests: write
-  id-token: write  # For PyPI trusted publishing
+  contents: read
 
 jobs:
   # Always run tests first (on both PRs and pushes to main)
@@ -33,26 +31,25 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install .
-          pip install -r dev-requirements.txt
+      - name: Install tox
+        run: "python -m pip install --only-binary :all: tox==4.71.1"
 
       - name: Run tests with tox
-        run: |
-          tox -e ${{ matrix.python-version }}
+        run: python -m tox -e ${{ matrix.python-version }}
 
   # Only run release-please on pushes to main (after tests pass)
   release-please:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
-      - uses: googleapis/release-please-action@v4
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
         id: release
         with:
           config-file: release-please-config.json
@@ -64,6 +61,9 @@ jobs:
     needs: [test, release-please]
     if: ${{ needs.release-please.outputs.release_created }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: pypi
       url: https://pypi.org/p/biovalid
@@ -77,10 +77,10 @@ jobs:
           python-version: "3.x"
           
       - name: Install build dependencies
-        run: python -m pip install build --user
+        run: "python -m pip install --only-binary :all: build==1.6.1"
         
       - name: Build package
         run: python -m build
         
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

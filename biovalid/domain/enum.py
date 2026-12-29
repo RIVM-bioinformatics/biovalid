@@ -4,6 +4,18 @@ from enum import Enum
 from pathlib import Path
 
 
+class ValidationMode(Enum):
+    """Enumeration for different validation modes."""
+
+    STRICT = "strict"
+    LENIENT = "lenient"
+
+    @classmethod
+    def from_bool(cls, strict: bool) -> "ValidationMode":
+        """Determine the validation mode based on a boolean flag."""
+        return cls.STRICT if strict else cls.LENIENT
+
+
 class CompressionType(Enum):
     """Enumeration for different compression types based on file extensions."""
 
@@ -12,6 +24,7 @@ class CompressionType(Enum):
     ZIP = ".zip"
     XZ = ".xz"
     BGZF = ".bgzf"
+    NOT_COMPRESSED = ""
 
     @classmethod
     def from_path(cls, path: Path) -> "CompressionType":
@@ -20,7 +33,13 @@ class CompressionType(Enum):
         for compression_type in cls:
             if ext == compression_type.value:
                 return compression_type
-        raise RuntimeError(f"Unknown compression type for extension: {ext}")
+        return cls.NOT_COMPRESSED
+
+    @classmethod
+    def check_compression_support(cls, path: Path) -> bool:
+        """Check if the compression type is one of the supported types for a given file type."""
+        supported_compression_types = {cls.GZIP, cls.BGZF, cls.NOT_COMPRESSED}
+        return cls.from_path(path) in supported_compression_types
 
 
 class FileType(Enum):
@@ -42,13 +61,20 @@ class FileType(Enum):
     @classmethod
     def is_compressed(cls, path: Path) -> bool:
         """Check if the file is compressed based on its extension."""
-        ext = path.suffix.lower()
-        return any(ext == comp_type.value for comp_type in CompressionType)
+        return CompressionType.from_path(path) != CompressionType.NOT_COMPRESSED
+
+    @classmethod
+    def is_binary(cls, path: Path) -> bool:
+        """Check if the file is binary based on its extension."""
+        binary_extensions = {".bam", ".bcf", ".pdb", ".bai"}
+        return FileType.from_path(path).value[0] in binary_extensions
 
     @classmethod
     def from_path(cls, path: Path) -> "FileType":
         """Determine the file type based on the file extension."""
         if cls.is_compressed(path):
+            if len(path.suffixes) < 2:
+                return FileType.UNKNOWN
             ext = path.suffixes[-2].lower()
         else:
             ext = path.suffix.lower()

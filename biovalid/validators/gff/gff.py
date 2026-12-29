@@ -1,11 +1,14 @@
 """
 Validation function for GFF3 files.
 See: https://github.com/The-Sequence-Ontology/Specifications/blob/master/gff3.md for the GFF3 file format specification.
-This function checks if the GFF3 file has a valid header, column structure, and ontology terms.
+This validator supports strict and lenient validation modes.
+- Strict mode validates header placement, column structure, and ontology/type constraints.
+- Lenient mode validates coarse structure and coordinate sanity while tolerating common ecosystem variation.
 It does not check the biological correctness of the annotation.
 """
 
 import re
+from io import TextIOBase
 
 from biovalid.domain.enum import GffColumns
 from biovalid.validators.base import BaseValidator
@@ -15,26 +18,143 @@ from biovalid.validators.gff.obo_parser import get_valid_types
 
 class GffValidator(BaseValidator):
     """
-    Validator for GFF3 files.
-    Validates header and data lines according to the GFF3 specification.
+    Validate GFF3 files in strict or lenient mode.
+
+    Strict mode follows the GFF3 specification closely, including ontology/type checks.
+    Lenient mode focuses on structural integrity and coordinate sanity checks.
     """
 
-    def validate(self) -> None:
-        with self.filename.open("r") as gff_file:
+    def validate_strict(self) -> None:
+        """
+        Validate GFF content in strict mode.
+
+        Strict mode enforces:
+        - Header ordering and required gff-version declaration
+        - Row framing and 9-column normalization checks
+        - Ontology/type constraints and additional field-specific checks
+
+        Validation issues are reported through the logger.
+        """
+        with self.open_file() as gff_file:
+            assert isinstance(gff_file, TextIOBase), "GFF file should be opened in text mode"
             lines = gff_file.readlines()
 
         self._check_header_lines(lines)
         self._check_data_lines(lines)
+
+    def validate_lenient(self) -> None:
+        """
+        Validate GFF content in lenient mode.
+
+        Lenient mode keeps coarse structural checks:
+        - Data rows are tab-split and normalized toward 9 columns
+        - Coordinate fields are sanity-checked where values are present
+
+        It tolerates common ecosystem variation:
+        - No hard failure for missing gff-version header
+        - No hard failure for header lines appearing after data starts
+        - No strict ontology/type or strand/phase/attribute constraints
+        """
+        with self.open_file() as gff_file:
+            assert isinstance(gff_file, TextIOBase), "GFF file should be opened in text mode"
+            lines = gff_file.readlines()
+
+        self._check_header_lines_lenient(lines)
+        self._check_data_lines_lenient(lines)
+
+    def _check_header_lines_lenient(self, lines: list[str]) -> None:
+        first_data_idx = next((i for i, line in enumerate(lines) if not line.startswith("#")), len(lines))
+
+        for i, line in enumerate(lines[first_data_idx:], start=first_data_idx):
+            if line.startswith("#"):
+                self.logger.warning(
+                    "File %s contains a header line found after data has started at line %d. Tolerated in lenient mode.", self.filename, i + 1
+                )
+
+        if not any("gff-version" in line for line in lines[:first_data_idx]):
+            self.logger.warning("File %s is missing GFF version declaration. Tolerated in lenient mode.", self.filename)
+
+    def _normalize_lenient_columns(self, raw_line: str, line_number: int) -> list[str] | None:
+        columns = raw_line.strip().split("\t")
+
+        if len(columns) < 5:
+            self.logger.error(
+                "File %s contains a malformed GFF row at line %d with fewer than 5 tab-separated columns: %s",
+                self.filename,
+                line_number,
+                raw_line.strip(),
+            )
+            return None
+
+        if len(columns) < GffColumns.number_of_columns():
+            columns += ["."] * (GffColumns.number_of_columns() - len(columns))
+            self.logger.warning(
+                "File %s contains fewer than 9 columns at line %d. Padded missing columns in lenient mode.",
+                self.filename,
+                line_number,
+            )
+        elif len(columns) > GffColumns.number_of_columns():
+            self.logger.warning(
+                "File %s contains more than 9 columns at line %d. Extra columns are ignored in lenient mode.",
+                self.filename,
+                line_number,
+            )
+            columns = columns[: GffColumns.number_of_columns()]
+
+        return columns
+
+    def _check_start_end_lenient(self, start: str, end: str, line_number: int) -> None:
+        start = start.strip()
+        end = end.strip()
+
+        has_start = start not in {"", "."}
+        has_end = end not in {"", "."}
+
+        if has_start and not start.isdigit():
+            self.logger.error(
+                "File %s contains an invalid start at line %d: %s. Start must be a non-negative integer when present.",
+                self.filename,
+                line_number,
+                start,
+            )
+        if has_end and not end.isdigit():
+            self.logger.error(
+                "File %s contains an invalid end at line %d: %s. End must be a non-negative integer when present.",
+                self.filename,
+                line_number,
+                end,
+            )
+
+        if has_start and has_end and start.isdigit() and end.isdigit() and int(start) > int(end):
+            self.logger.error(
+                "File %s contains an invalid start-end range at line %d: %s > %s. Start must be less than or equal to end.",
+                self.filename,
+                line_number,
+                start,
+                end,
+            )
+
+    def _check_data_lines_lenient(self, lines: list[str]) -> None:
+        for line_number, line in enumerate(lines, start=1):
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+
+            columns = self._normalize_lenient_columns(line, line_number)
+            if columns is None:
+                continue
+
+            self._check_start_end_lenient(columns[GffColumns.START.value], columns[GffColumns.END.value], line_number)
 
     def _check_header_lines(self, lines: list[str]) -> None:
         first_data_idx = next((i for i, line in enumerate(lines) if not line.startswith("#")), len(lines))
 
         for i, line in enumerate(lines[first_data_idx:], start=first_data_idx):
             if line.startswith("#"):
-                self.logger.error("Header line found after data has started at line %d", i + 1)
+                self.logger.error("File %s contains a header line found after data has started at line %d", self.filename, i + 1)
 
         if not any("gff-version" in line for line in lines[:first_data_idx]):
-            self.logger.error("Missing required GFF version declaration")
+            self.logger.error("File %s is missing required GFF version declaration", self.filename)
 
     def _check_data_lines(self, lines: list[str]) -> None:
         data_lines = [line for line in lines if not line.startswith("#")]
@@ -141,7 +261,7 @@ class GffValidator(BaseValidator):
                 self.filename,
                 end,
             )
-        if int(start) > int(end):
+        if start.isdigit() and end.isdigit() and int(start) > int(end):
             self.logger.error(
                 "File %s contains an invalid start-end range: %s > %s. Start must be less than or equal to end.",
                 self.filename,
