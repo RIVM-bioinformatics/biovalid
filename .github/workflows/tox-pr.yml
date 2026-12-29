@@ -1,4 +1,4 @@
-name: Tox tests
+name: Tox checks
 
 on:
   pull_request:
@@ -7,14 +7,32 @@ on:
       - main
 
 jobs:
-  tox:
-    name: Python ${{ matrix.python-version }}
+  quality:
+    name: Formatting, linting, and type checking
     runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: "3.11"
+
+      - name: Install tox
+        run: "python -m pip install --only-binary :all: tox==4.71.1"
+
+      - name: Run tox quality checks
+        run: python -m tox -e format,lint
+
+  tests:
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
 
+    name: Tests on Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -27,5 +45,5 @@ jobs:
       - name: Install tox
         run: "python -m pip install --only-binary :all: tox==4.71.1"
 
-      - name: Run tox
+      - name: Run tox tests
         run: python -m tox -e py${{ matrix.python-version }}

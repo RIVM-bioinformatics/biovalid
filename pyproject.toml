@@ -67,12 +67,14 @@ deps = ["black", "isort"]
 commands = [
     [
         "black",
+        "--check",
         "--line-length",
         "150",
         "biovalid",
     ],
     [
         "isort",
+        "--check-only",
         "--profile",
         "black",
         "biovalid",
