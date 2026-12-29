@@ -88,6 +88,21 @@ def test_invalid_alt(caplog: pytest.LogCaptureFixture) -> None:
     _assert_validation_error_logged(VcfValidator(Path("tests/data/vcf/invalid_alt.vcf")), caplog)
 
 
+@pytest.mark.parametrize(("ref", "alt"), [("A", "<DEL>"), ("<DEL>", "A")])
+def test_allele_validation_uses_selected_mode(tmp_path: Path, caplog: pytest.LogCaptureFixture, ref: str, alt: str) -> None:
+    vcf_path = tmp_path / "allele_mode.vcf"
+    vcf_path.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        f"1\t1\t.\t{ref}\t{alt}\t.\t.\t.\n",
+        encoding="utf-8",
+    )
+
+    _assert_validation_error_logged(VcfValidator(vcf_path, ValidationMode.STRICT), caplog)
+    caplog.clear()
+    _assert_no_validation_error_logged(VcfValidator(vcf_path), caplog)
+
+
 def test_invalid_qual(caplog: pytest.LogCaptureFixture) -> None:
     _assert_validation_error_logged(VcfValidator(Path("tests/data/vcf/invalid_qual.vcf"), ValidationMode.STRICT), caplog)
     caplog.clear()

@@ -54,7 +54,8 @@ python3 -m biovalid --help
 * `-i, --input` Path to the file or directory to validate
 
 ### Optional parameters
-* `-v, --verbose` Enable verbose logging
+* `-V, --verbose` Enable verbose logging
+* `-v, --version` Display the biovalid version
 * `-l, --log_file` Path to a log file
 * `-r, --recursive` Recursively validate files in directories
 * `-t, --threads` Number of threads to use for validation

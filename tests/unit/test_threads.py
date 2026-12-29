@@ -2,6 +2,8 @@ from argparse import Namespace
 from pathlib import Path
 from typing import Any, Literal
 
+import pytest
+
 import biovalid.biovalidator as biovalidator
 
 
@@ -56,15 +58,17 @@ def test_run_cli_passes_threads_to_biovalidator(monkeypatch: Any) -> None:
 
 class _ImmediateFuture:
     def __init__(self, fn: Any, args: tuple[Any, ...]) -> None:
+        self._result: list[str] = []
         self._exception: Exception | None = None
         try:
-            fn(*args)
+            self._result = fn(*args)
         except RuntimeError as exc:  # pragma: no cover - exercised on failure paths
             self._exception = exc
 
-    def result(self) -> None:
+    def result(self) -> list[str]:
         if self._exception:
             raise self._exception
+        return self._result
 
 
 class _RecordingExecutor:
@@ -73,6 +77,7 @@ class _RecordingExecutor:
 
     def __init__(self, max_workers: int) -> None:
         _RecordingExecutor.created_with = max_workers
+        _RecordingExecutor.submit_calls = 0
 
     def __enter__(self) -> "_RecordingExecutor":
         return self
@@ -101,3 +106,21 @@ def test_validate_files_uses_process_pool_when_threads_gt_one(monkeypatch: Any) 
     assert validator.validate_files(["ignored"], recursive=False) is True
     assert _RecordingExecutor.created_with == 3
     assert _RecordingExecutor.submit_calls == len(file_paths)
+
+
+def test_validate_files_aggregates_worker_errors(monkeypatch: Any) -> None:
+    validator = biovalidator.BioValidator(threads=3)
+    file_paths = [Path("tests/data/fasta/happy.fasta"), Path("tests/data/fastq/happy.fastq")]
+
+    monkeypatch.setattr(
+        validator.path_stabilizer,
+        "convert_file_paths_to_paths",
+        lambda _paths, recursive=False: file_paths,
+    )
+    monkeypatch.setattr(validator, "_validate_path", lambda _path: ["Worker found invalid content"])
+    monkeypatch.setattr(biovalidator, "ProcessPoolExecutor", _RecordingExecutor)
+    monkeypatch.setattr(biovalidator, "as_completed", lambda futures: futures)
+
+    assert validator.validate_files(["ignored"], recursive=False) is False
+    with pytest.raises(RuntimeError, match="Validation unsuccessful"):
+        validator.validate_files(["ignored"], recursive=False, raise_errors=True)

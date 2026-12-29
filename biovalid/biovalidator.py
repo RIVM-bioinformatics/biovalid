@@ -1,3 +1,4 @@
+import logging
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Type
@@ -15,6 +16,19 @@ from biovalid.validators import (
 )
 from biovalid.validators.base import BaseValidator
 from biovalid.version import __version__
+
+
+class _ErrorCaptureHandler(logging.Handler):
+    """Capture validation error messages emitted within a worker."""
+
+    def __init__(self) -> None:
+        """Initialize an empty error-message buffer."""
+        super().__init__(level=logging.ERROR)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Store the formatted error message."""
+        self.messages.append(record.getMessage())
 
 
 class BioValidator:
@@ -55,15 +69,21 @@ class BioValidator:
 
         return BaseValidator
 
-    def _validate_path(self, path: Path) -> None:
-        self.logger.debug("Validating file: %s (mode=%s)", path, self.validation_mode.value)
-        file_type = FileType.from_path(path)
-        validator_class = self.pick_validator(file_type)
-        validator = validator_class(path, self.validation_mode, self.logger)
-        validator.general_validation()
-        if validator_class != BaseValidator:
-            validator.validate()
-        self.logger.debug("Finished validating file: %s", path)
+    def _validate_path(self, path: Path) -> list[str]:
+        error_handler = _ErrorCaptureHandler()
+        self.logger.addHandler(error_handler)
+        try:
+            self.logger.debug("Validating file: %s (mode=%s)", path, self.validation_mode.value)
+            file_type = FileType.from_path(path)
+            validator_class = self.pick_validator(file_type)
+            validator = validator_class(path, self.validation_mode, self.logger)
+            validator.general_validation()
+            if validator_class != BaseValidator:
+                validator.validate()
+            self.logger.debug("Finished validating file: %s", path)
+            return error_handler.messages
+        finally:
+            self.logger.removeHandler(error_handler)
 
     def _validate_paths_sequential(self, clean_paths: list[Path]) -> list[Path]:
         failed_files: list[Path] = []
@@ -81,7 +101,8 @@ class BioValidator:
             future_to_path = {executor.submit(self._validate_path, path): path for path in clean_paths}
             for future in as_completed(future_to_path):
                 try:
-                    future.result()
+                    for message in future.result():
+                        self.logger.error("%s", message)
                 except Exception as exc:  # pylint: disable=broad-exception-caught
                     self.logger.error("Unexpected error while validating %s: %s", future_to_path[future], str(exc))
                     failed_files.append(future_to_path[future])

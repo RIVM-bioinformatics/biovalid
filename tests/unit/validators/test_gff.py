@@ -1,3 +1,4 @@
+import gzip
 import logging
 from pathlib import Path
 
@@ -34,6 +35,16 @@ def test_happy_gff2() -> None:
 
 def test_happy_gff3() -> None:
     GffValidator(happy_gff3_path, ValidationMode.STRICT).validate()
+
+
+def test_gzip_gff_in_strict_and_lenient_modes(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    compressed_gff = tmp_path / "happy.gff.gz"
+    with gzip.open(compressed_gff, "wt", encoding="utf-8") as gff_file:
+        gff_file.write(happy_gff_path.read_text(encoding="utf-8"))
+
+    _assert_no_validation_error_logged(GffValidator(compressed_gff, ValidationMode.STRICT), caplog)
+    caplog.clear()
+    _assert_no_validation_error_logged(GffValidator(compressed_gff), caplog)
 
 
 def test_invalid_type(caplog: pytest.LogCaptureFixture) -> None:

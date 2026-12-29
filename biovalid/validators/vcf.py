@@ -264,13 +264,13 @@ class VcfValidator(BaseValidator):
 
         return clean_data_row
 
-    def _validate_required_row_fields(self, clean_data_row: list[str], line_number: int) -> None:
+    def _validate_required_row_fields(self, clean_data_row: list[str], line_number: int, validation_mode: ValidationMode) -> None:
         """Validate required site-level VCF fields CHROM..QUAL."""
         self.validate_chrom(clean_data_row[0], line_number)
         self.validate_pos(clean_data_row[1], line_number)
         self.validate_id(clean_data_row[2], line_number)
-        self.validate_ref(clean_data_row[3], line_number)
-        self.validate_alt(clean_data_row[4], line_number)
+        self.validate_ref(clean_data_row[3], line_number, validation_mode)
+        self.validate_alt(clean_data_row[4], line_number, validation_mode)
         self.validate_qual(clean_data_row[5], line_number)
 
     def _classify_allele_chars(self, allele: str, validation_mode: ValidationMode = ValidationMode.LENIENT) -> tuple[list[str], list[str]]:
@@ -302,8 +302,10 @@ class VcfValidator(BaseValidator):
             return
         self.logger.error("File %s contains invalid base(s) in %s column at line %d: '%s'", self.filename, column_name, line_number, value)
 
-    def _report_allele_char_issues(self, value: str, line_number: int, column_name: str) -> None:
-        invalid_chars, ambiguous_chars = self._classify_allele_chars(value)
+    def _report_allele_char_issues(
+        self, value: str, line_number: int, column_name: str, validation_mode: ValidationMode = ValidationMode.LENIENT
+    ) -> None:
+        invalid_chars, ambiguous_chars = self._classify_allele_chars(value, validation_mode)
         self._report_allele_issue_vectors(invalid_chars, ambiguous_chars, value, line_number, column_name)
 
     def _validate_row_cross_references(
@@ -344,7 +346,7 @@ class VcfValidator(BaseValidator):
             if clean_data_row is None:
                 continue
 
-            self._validate_required_row_fields(clean_data_row, line_number)
+            self._validate_required_row_fields(clean_data_row, line_number, validation_mode)
             self._validate_row_cross_references(
                 clean_data_row,
                 line_number,
@@ -397,7 +399,7 @@ class VcfValidator(BaseValidator):
         if re.search(r"\s", value):
             self.logger.error("File %s contains whitespace characters in ID column at line %d: '%s'", self.filename, line_number, value)
 
-    def validate_ref(self, value: str, line_number: int) -> None:
+    def validate_ref(self, value: str, line_number: int, validation_mode: ValidationMode = ValidationMode.LENIENT) -> None:
         """
         Validate reference allele column.
         From the VCF specification: (String, no whitespace permitted, Required).
@@ -408,7 +410,7 @@ class VcfValidator(BaseValidator):
             self.logger.error("File %s contains an empty REF column at line %d", self.filename, line_number)
         if value == ".":
             return
-        self._report_allele_char_issues(value, line_number, "REF")
+        self._report_allele_char_issues(value, line_number, "REF", validation_mode)
 
     def validate_alt(self, value: str, line_number: int, validation_mode: ValidationMode = ValidationMode.LENIENT) -> None:
         """

@@ -8,6 +8,7 @@ It does not check the biological correctness of the annotation.
 """
 
 import re
+from io import TextIOBase
 
 from biovalid.domain.enum import GffColumns
 from biovalid.validators.base import BaseValidator
@@ -34,7 +35,8 @@ class GffValidator(BaseValidator):
 
         Validation issues are reported through the logger.
         """
-        with self.filename.open("r") as gff_file:
+        with self.open_file() as gff_file:
+            assert isinstance(gff_file, TextIOBase), "GFF file should be opened in text mode"
             lines = gff_file.readlines()
 
         self._check_header_lines(lines)
@@ -53,7 +55,8 @@ class GffValidator(BaseValidator):
         - No hard failure for header lines appearing after data starts
         - No strict ontology/type or strand/phase/attribute constraints
         """
-        with self.filename.open("r") as gff_file:
+        with self.open_file() as gff_file:
+            assert isinstance(gff_file, TextIOBase), "GFF file should be opened in text mode"
             lines = gff_file.readlines()
 
         self._check_header_lines_lenient(lines)
