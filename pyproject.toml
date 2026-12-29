@@ -6,8 +6,8 @@ build-backend = "hatchling.build"
 name = "biovalid"
 version = "0.4.0"
 authors = [
-    { name="Gino Raaijmakers", email="gino.raaijmakers@rivm.nl" },
-    { name="RIVM Bioinformatics", email="ids-bioinformatics@rivm.nl" }
+    { name = "Gino Raaijmakers", email = "gino.raaijmakers@rivm.nl" },
+    { name = "RIVM Bioinformatics", email = "ids-bioinformatics@rivm.nl" },
 ]
 description = "Quick validation of bioinformatics files"
 readme = "README.md"
@@ -15,14 +15,18 @@ license = "AGPL-3.0"
 license-files = ["LICENSE"]
 keywords = ["Bioinformatics"]
 classifiers = [
-    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Operating System :: OS Independent",
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Bio-Informatics",
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 [project.urls]
 Homepage = "https://github.com/RIVM-bioinformatics/biovalid/"
@@ -49,29 +53,34 @@ fail-under = 9.0
 
 [tool.tox]
 requires = ["tox >= 4"]
-env_list = ["format", "lint", "3.11", "3.12", "3.13"]
+env_list = ["format", "lint", "py3.11", "py3.12", "py3.13", "py3.14", "py3.15"]
 
 [tool.tox.env_run_base]
 description = "Run tests"
 deps = ["pytest"]
-commands = [
-    ["pytest", "tests/"],
-]
+commands = [["pytest", "tests/"]]
 
 [tool.tox.env.format]
 description = "Run code formatting"
 skip_install = true
 deps = ["black", "isort"]
 commands = [
-    ["black", "--line-length", "150", "biovalid"],
-    ["isort", "--profile", "black", "biovalid"],
+    [
+        "black",
+        "--line-length",
+        "150",
+        "biovalid",
+    ],
+    [
+        "isort",
+        "--profile",
+        "black",
+        "biovalid",
+    ],
 ]
 
 [tool.tox.env.lint]
 description = "Run linters"
 skip_install = true
 deps = ["pylint", "mypy"]
-commands = [
-    ["pylint",  "biovalid"],
-    ["mypy", "biovalid"],
-]
+commands = [["pylint", "biovalid"], ["mypy", "biovalid"]]

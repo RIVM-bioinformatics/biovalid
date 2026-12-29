@@ -32,7 +32,7 @@
 
 ### Conda
 ```bash
-conda create -n biovalid python>=3.10
+conda create -n biovalid python>=3.11
 conda activate biovalid
 pip install biovalid
 ```
