@@ -8,7 +8,7 @@ It is intended to be used by both CLI and library users to ensure consistent log
 import logging
 from pathlib import Path
 from threading import Lock
-from typing import Any
+from typing import Any, cast
 
 FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 DATEFMT = "%Y-%m-%d %H:%M:%S"
@@ -36,7 +36,7 @@ class ValidationLogger(logging.Logger):
             self._error_count = 0
 
 
-def setup_logging(verbose: bool = False, log_file: Path | str | None = None) -> logging.Logger:
+def setup_logging(log_file: Path | str | None = None, verbose: bool = False, silent: bool = False) -> ValidationLogger:
     """
     Set up logging for the biovalid project.
 
@@ -46,27 +46,29 @@ def setup_logging(verbose: bool = False, log_file: Path | str | None = None) -> 
 
     Parameters
     ----------
-    verbose : bool, optional
-        If True, set console and possible file log level to DEBUG. Otherwise, set to INFO. Default is False.
     log_file : str or None, optional
         Path to a log file. If provided, logs will also be written to this file. Default is None.
+    verbose : bool, optional
+        If True, set console and possible file log level to DEBUG. Otherwise, set to INFO. Default is False.
+    silent : bool, optional
+        If True, suppress all output except for errors. Default is False.
 
     Returns
     -------
-    logging.Logger
+    ValidationLogger
         Configured logger instance for the biovalid project.
     """
     logging.setLoggerClass(ValidationLogger)
-    logger = logging.getLogger("biovalid")
-    if not isinstance(logger, ValidationLogger):
-        raise RuntimeError("Logger 'biovalid' is not configured as ValidationLogger")
+    logger = cast(ValidationLogger, logging.getLogger("biovalid"))
 
     logger.setLevel(logging.DEBUG)
     logger.handlers.clear()
     logger.reset_error_count()
 
     console_handler = logging.StreamHandler()
-    if verbose:
+    if silent:
+        console_handler.setLevel(logging.ERROR)
+    elif verbose:
         console_handler.setLevel(logging.DEBUG)
     else:
         console_handler.setLevel(logging.INFO)
@@ -75,7 +77,9 @@ def setup_logging(verbose: bool = False, log_file: Path | str | None = None) -> 
 
     if log_file:
         file_handler = logging.FileHandler(log_file)
-        if verbose:
+        if silent:
+            file_handler.setLevel(logging.ERROR)
+        elif verbose:
             file_handler.setLevel(logging.DEBUG)
         else:
             file_handler.setLevel(logging.INFO)

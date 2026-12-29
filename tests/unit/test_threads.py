@@ -25,10 +25,12 @@ def test_run_cli_passes_threads_to_biovalidator(monkeypatch: Any) -> None:
         return Namespace(
             file_paths=["tests/data/fastq/happy.fastq"],
             recursive=False,
+            strict=False,
             raise_errors=False,
             threads=4,
             verbose=False,
             log_file=None,
+            silent=False,
         )
 
     class DummyValidator:
@@ -36,9 +38,10 @@ def test_run_cli_passes_threads_to_biovalidator(monkeypatch: Any) -> None:
             captured["init_kwargs"] = kwargs
             self.logger = _DummyLogger()
 
-        def validate_files(self, paths: list[str], recursive: bool = False) -> bool:
+        def validate_files(self, paths: list[str], recursive: bool = False, raise_errors: bool = False) -> bool:
             captured["paths"] = paths
             captured["recursive"] = recursive
+            captured["raise_errors"] = raise_errors
             return True
 
     monkeypatch.setattr(biovalidator, "cli_parser", fake_cli_parser)
@@ -47,6 +50,8 @@ def test_run_cli_passes_threads_to_biovalidator(monkeypatch: Any) -> None:
     biovalidator.run_cli()
 
     assert captured["init_kwargs"]["threads"] == 4
+    assert captured["init_kwargs"]["strict"] is False
+    assert captured["raise_errors"] is False
 
 
 class _ImmediateFuture:
@@ -80,8 +85,8 @@ class _RecordingExecutor:
         return _ImmediateFuture(fn, args)
 
 
-def test_validate_files_uses_thread_pool_when_threads_gt_one(monkeypatch: Any) -> None:
-    validator = biovalidator.BioValidator(raise_errors=False, threads=3)
+def test_validate_files_uses_process_pool_when_threads_gt_one(monkeypatch: Any) -> None:
+    validator = biovalidator.BioValidator(threads=3)
 
     file_paths = [Path("tests/data/fasta/happy.fasta"), Path("tests/data/fastq/happy.fastq")]
 
@@ -90,7 +95,7 @@ def test_validate_files_uses_thread_pool_when_threads_gt_one(monkeypatch: Any) -
         "convert_file_paths_to_paths",
         lambda _paths, recursive=False: file_paths,
     )
-    monkeypatch.setattr(biovalidator, "ThreadPoolExecutor", _RecordingExecutor)
+    monkeypatch.setattr(biovalidator, "ProcessPoolExecutor", _RecordingExecutor)
     monkeypatch.setattr(biovalidator, "as_completed", lambda futures: futures)
 
     assert validator.validate_files(["ignored"], recursive=False) is True

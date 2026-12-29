@@ -59,10 +59,16 @@ python3 -m biovalid --help
 * `-r, --recursive` Recursively validate files in directories
 * `-t, --threads` Number of threads to use for validation
 * `-R, --raise` Raise an exception when validation fails
+* `-s, --strict` Enable strict spec-compliant validation (default mode is lenient)
 
 ### Example command
 ```bash
 python3 -m biovalid -i /path/to/file.bam
+```
+
+### Strict validation command
+```bash
+python3 -m biovalid /path/to/file.vcf --strict
 ```
 
 ### Library usage
@@ -71,6 +77,10 @@ from biovalid import BioValidator
 
 validator = BioValidator(verbose=True)
 validator.validate_files("path/to/file")
+
+# Enable strict spec-compliant validation
+strict_validator = BioValidator(strict=True)
+strict_validator.validate_files("path/to/file")
 ```
 ---
 

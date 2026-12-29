@@ -1,12 +1,14 @@
 import gc
-import logging
 import subprocess
+import sys
 from pathlib import Path
 from typing import Generator
 
 import pytest
 
 from biovalid import BioValidator
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(scope="module")
@@ -15,7 +17,7 @@ def log_path() -> Generator[Path, None, None]:
     Fixture to provide a temporary log file path for testing.
     Cleans up the log file after the test is done.
     """
-    test_log_path = Path("tests/data/test_log.log")
+    test_log_path = PROJECT_ROOT / "tests" / "data" / "test_log.log"
     yield test_log_path
     if test_log_path.exists():
         gc.collect()  # Ensure all file handles are released, causing issues on Windows
@@ -66,20 +68,21 @@ def test_cli_log_functionality(
     """
 
     subprocess_args = [
-        "python",
-        "-m",
-        "biovalid",
+        sys.executable,
+        "-c",
+        "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module('biovalid', run_name='__main__')",
+        str(PROJECT_ROOT),
         "tests/data/gff/gff3_happy3.gff",
         "--log-file",
         str(log_path),
         "--verbose",
     ]
-    result = subprocess.run(subprocess_args, capture_output=True, text=True, check=True)
+    result = subprocess.run(subprocess_args, capture_output=True, text=True, check=True, cwd=PROJECT_ROOT)
 
     # have to do it in parts because of different formatting in different environments
     # (e.g., Windows vs Linux line endings, timestamps, etc)
     # dont use that paths variable in the comparison (slashes etc)
-    expected_parts = ["WARNING", "invalid number of columns", "line 2", "Padded the missing columns"]
+    expected_parts = ["WARNING", "contains fewer than", "line 4", "Padded missing columns"]
 
     output_text = result.stdout + result.stderr
     for part in expected_parts:

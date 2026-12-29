@@ -1,4 +1,4 @@
-from argparse import ArgumentParser, Namespace
+from argparse import Action, ArgumentParser, Namespace
 from pathlib import Path
 from typing import Iterable
 
@@ -18,6 +18,17 @@ def cli_parser() -> Namespace:
         nargs="+",
         type=str,
         help="One or more file paths to validate. Can be compressed files. Can also be a directory containing files.",
+    )
+
+    parser.add_argument(
+        "--strict",
+        "-s",
+        action="store_true",
+        default=False,
+        help=(
+            "Enable strict validation mode. In strict mode the official specification are followed to the letter. "
+            "In lenient mode, some deviations from the specification are tolerated, and some things are not checked. Default is lenient mode."
+        ),
     )
 
     parser.add_argument(
@@ -46,14 +57,6 @@ def cli_parser() -> Namespace:
     )
 
     parser.add_argument(
-        "--verbose",
-        "-v",
-        action="store_true",
-        default=False,
-        help="Enable verbose output.",
-    )
-
-    parser.add_argument(
         "--log-file",
         "-l",
         type=validate_log_file,
@@ -63,9 +66,28 @@ def cli_parser() -> Namespace:
 
     parser.add_argument(
         "--version",
+        "-v",
         action="version",
-        version=f"%(prog)s {__version__}",
+        version=f"{__version__}",
         help="Show the version of biovalid.",
+    )
+
+    reporting_depth = parser.add_mutually_exclusive_group(required=False)
+
+    reporting_depth.add_argument(
+        "--silent",
+        "-S",
+        action="store_true",
+        default=False,
+        help="Suppress all output except for errors.",
+    )
+
+    reporting_depth.add_argument(
+        "--verbose",
+        "-V",
+        action="store_true",
+        default=False,
+        help="Enable verbose output.",
     )
 
     return parser.parse_args()

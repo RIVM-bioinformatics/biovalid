@@ -130,3 +130,16 @@ class TestPathStabilizer:
         _, file1, _, _, _, _, _ = cases
         with pytest.raises(RuntimeError):
             stabilizer.convert_file_paths_to_paths([file1.as_posix(), "bad_path"], recursive=False)
+
+    def test_convert_file_paths_to_paths_skips_extensionless_files_without_crashing(self, stabilizer: PathStabilizer, tmp_path: Path) -> None:
+        valid = tmp_path / "sample.fastq"
+        unknown_no_ext = tmp_path / "README"
+        unknown_tsv = tmp_path / "table.tsv"
+
+        valid.touch()
+        unknown_no_ext.touch()
+        unknown_tsv.touch()
+
+        result = stabilizer.convert_file_paths_to_paths(tmp_path, recursive=False)
+
+        assert result == [valid]

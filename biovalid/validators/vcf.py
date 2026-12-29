@@ -1,13 +1,18 @@
 """
 Validation function for VCF files.
 See: https://github.com/samtools/hts-specs for the VCF file format specification.
-This function checks if the VCF file has valid header lines, column structure, and field values.
+This validator supports strict and lenient validation modes.
+- Strict mode validates structure, required fields, and cross-references against INFO/FILTER/FORMAT declarations.
+- Lenient mode validates core structure and required fields while tolerating declaration cross-reference variation.
 It does not check the biological correctness of the variants.
 """
 
 import re
+from dataclasses import dataclass
+from io import TextIOBase
 from string import ascii_letters
 
+from biovalid.domain.enum import ValidationMode
 from biovalid.domain.vcf_models import (
     AltField,
     AltTypes,
@@ -19,19 +24,30 @@ from biovalid.domain.vcf_models import (
 from biovalid.validators.base import BaseValidator
 
 
+@dataclass
+class VcfSections:
+    """Parsed VCF file sections used by strict and lenient validators."""
+
+    top_headers: list[str]
+    normal_header: list[str]
+    data_lines: list[list[str]]
+    line_number: int
+
+
 class VcfValidator(BaseValidator):
-    """Validator for VCF files."""
+    """Validate VCF files in strict or lenient mode."""
 
     def _check_first_line(self, line: str) -> bool:
         return line.startswith("##fileformat=VCFv")
 
-    def validate(self) -> None:
-        with self.filename.open("r") as vcf_file:
-            # Read and process file sequentially
+    def _read_vcf_sections(self) -> VcfSections | None:
+        with self.open_file() as vcf_file:
+            assert isinstance(vcf_file, TextIOBase), "File should be opened in text mode"
+
             first_line = vcf_file.readline()
             if not first_line:
                 self.logger.error("VCF file %s is empty", self.filename)
-                return
+                return None
 
             if not self._check_first_line(first_line):
                 self.logger.error(
@@ -39,16 +55,13 @@ class VcfValidator(BaseValidator):
                     self.filename,
                     first_line.strip(),
                 )
-                return
+                return None
 
-            # Parse headers sequentially
-            # The readline above removes the first line from the file iterator, so we manually add it back and start counting lines from 1
             top_headers: list[str] = [first_line.strip()]
             normal_header: list[str] = []
             data_lines: list[list[str]] = []
             line_number = 1
 
-            # Read meta-information lines (##)
             for line in vcf_file:
                 line_number += 1
                 line = line.strip()
@@ -57,22 +70,84 @@ class VcfValidator(BaseValidator):
                 if line.startswith("##"):
                     top_headers.append(line)
                 elif line.startswith("#"):
-                    # This is the column header line
                     normal_header = line.split("\t")
                 else:
                     data_lines.append(line.split("\t"))
 
-            self.validate_top_headers(top_headers)
-            info_tuple = self._extract_fields(top_headers)
-            self.validate_normal_header(normal_header)
-            headers = self._get_headers(normal_header)
-            format_header_present = "FORMAT" in headers
-            self.validate_data_lines(data_lines, len(normal_header), line_number - len(data_lines), info_tuple, include_format=format_header_present)
+        return VcfSections(top_headers=top_headers, normal_header=normal_header, data_lines=data_lines, line_number=line_number)
+
+    def _get_header_field_maps(
+        self,
+        top_headers: list[str],
+        validation_mode: ValidationMode,
+    ) -> tuple[dict[str, InfoField], dict[str, FilterField], dict[str, FormatField], dict[str, AltField]]:
+        if validation_mode == ValidationMode.STRICT:
+            return self._extract_fields(top_headers)
+        return ({}, {}, {}, {})
+
+    def _validate_parsed_vcf(
+        self,
+        top_headers: list[str],
+        normal_header: list[str],
+        data_lines: list[list[str]],
+        line_number: int,
+        validation_mode: ValidationMode,
+    ) -> None:
+        self.validate_top_headers(top_headers)
+        self.validate_normal_header(normal_header)
+        headers = self._get_headers(normal_header)
+        format_header_present = "FORMAT" in headers
+        info_tuple = self._get_header_field_maps(top_headers, validation_mode)
+        self.validate_data_lines(
+            data_lines,
+            len(normal_header),
+            line_number - len(data_lines),
+            info_tuple,
+            include_format=format_header_present,
+            validation_mode=validation_mode,
+        )
+
+    def validate_strict(self) -> None:
+        """
+        Validate VCF content in strict mode.
+
+        Strict mode enforces:
+        - Required VCF fileformat/header presence
+        - Column header framing
+        - Data row column framing
+        - Required basic fields present and parseable
+        - Cross-reference checks against INFO/FILTER/FORMAT header declarations
+
+        Validation issues are reported through the logger.
+        """
+        parsed = self._read_vcf_sections()
+        if parsed is None:
+            return
+        self._validate_parsed_vcf(parsed.top_headers, parsed.normal_header, parsed.data_lines, parsed.line_number, ValidationMode.STRICT)
+
+    def validate_lenient(self) -> None:
+        """
+        Validate VCF content in lenient mode.
+
+        Lenient mode keeps core structure checks:
+        - Required VCF fileformat/header presence
+        - Column header framing
+        - Data row column framing
+        - Required basic fields present and parseable
+
+        It relaxes cross-reference checks against INFO/FILTER/FORMAT
+        declarations to tolerate ecosystem variation.
+        """
+        parsed = self._read_vcf_sections()
+        if parsed is None:
+            return
+        self._validate_parsed_vcf(parsed.top_headers, parsed.normal_header, parsed.data_lines, parsed.line_number, ValidationMode.LENIENT)
 
     def _parse_key_value_pairs(self, content: str) -> dict[str, str]:
         """Helper method to parse key=value pairs from a VCF header content string."""
         res: dict[str, str] = {}
-        regex_pattern = r"""(?:[^,'"]|"(?:\\.|[^"])*"|'(?:\\.|[^'])*')+"""  # Handles commas inside quotes
+        # Handles commas inside quotes
+        regex_pattern = r"""(?:[^,'"]|"(?:\\.|[^"])*"|'(?:\\.|[^'])*')+"""  # NOSONAR
         for part in re.findall(regex_pattern, content):
             key, value = part.split("=", 1)
             res[key.strip()] = value.strip().replace('"', "").replace("'", "")
@@ -156,6 +231,100 @@ class VcfValidator(BaseValidator):
         """Helper method to get the list of standard VCF headers."""
         return [header.replace("#", "") for header in normal_header]  # Remove leading # from #CHROM
 
+    def _validate_row_shape(self, data_row: list[str], column_count: int, line_number: int, include_format: bool) -> list[str] | None:
+        if not data_row:
+            return None
+
+        if data_row[0].startswith("#"):
+            self.logger.error(
+                f"File %s contains an unexpected header line at line {line_number}: {data_row}. Header lines should only be at the top of the file.",
+                self.filename,
+            )
+
+        if len(data_row) != column_count:
+            self.logger.error(
+                (
+                    f"File %s contains a data line with {len(data_row)} columns at line {line_number}, "
+                    f"but {column_count} columns are expected: {data_row}"
+                ),
+                self.filename,
+            )
+
+        clean_data_row = [col.strip() for col in data_row]
+        min_columns = 9 if include_format else 8
+        if len(clean_data_row) < min_columns:
+            self.logger.error(
+                "File %s contains a data line with fewer than %d columns at line %d: %s",
+                self.filename,
+                min_columns,
+                line_number,
+                data_row,
+            )
+            return None
+
+        return clean_data_row
+
+    def _validate_required_row_fields(self, clean_data_row: list[str], line_number: int) -> None:
+        """Validate required site-level VCF fields CHROM..QUAL."""
+        self.validate_chrom(clean_data_row[0], line_number)
+        self.validate_pos(clean_data_row[1], line_number)
+        self.validate_id(clean_data_row[2], line_number)
+        self.validate_ref(clean_data_row[3], line_number)
+        self.validate_alt(clean_data_row[4], line_number)
+        self.validate_qual(clean_data_row[5], line_number)
+
+    def _classify_allele_chars(self, allele: str, validation_mode: ValidationMode = ValidationMode.LENIENT) -> tuple[list[str], list[str]]:
+        if validation_mode == ValidationMode.STRICT:
+            invalid_chars = [c for c in allele if c.upper() not in "ACGTN" and c not in ascii_letters + "-" + "*"]
+            ambiguous_chars = [c for c in allele if c in ascii_letters + "-" + "*" and c.upper() not in "ACGTN"]
+            return invalid_chars, ambiguous_chars
+
+        # This should also incluse '<*>', '<DEL>', '<INS>', '<DUP>', '<INV>', '<CNV>', '<DUP:TANDEM>', '<DEL:ME>', '<INS:ME>'
+        valid_chars = set("ACGTNacgtn-*") | set(ascii_letters) | set("<*>") | set(["<" + x + ">" for x in AltTypes.__members__.keys()])
+
+        invalid_chars = [c for c in allele if c not in valid_chars]
+
+        ambiguous_chars = [c for c in allele if c in ascii_letters + "-" + "*" and c.upper() not in "ACGTN"]
+        return invalid_chars, ambiguous_chars
+
+    def _report_allele_issue_vectors(
+        self,
+        invalid_chars: list[str],
+        ambiguous_chars: list[str],
+        value: str,
+        line_number: int,
+        column_name: str,
+    ) -> None:
+        if not invalid_chars and not ambiguous_chars:
+            return
+        if not [c for c in invalid_chars if c not in ascii_letters + "-" + "*"]:
+            self.logger.warning("File %s contains ambiguous bases in %s column at line %d: '%s'", self.filename, column_name, line_number, value)
+            return
+        self.logger.error("File %s contains invalid base(s) in %s column at line %d: '%s'", self.filename, column_name, line_number, value)
+
+    def _report_allele_char_issues(self, value: str, line_number: int, column_name: str) -> None:
+        invalid_chars, ambiguous_chars = self._classify_allele_chars(value)
+        self._report_allele_issue_vectors(invalid_chars, ambiguous_chars, value, line_number, column_name)
+
+    def _validate_row_cross_references(
+        self,
+        clean_data_row: list[str],
+        line_number: int,
+        include_format: bool,
+        validation_mode: ValidationMode,
+        info_fields: dict[str, InfoField],
+        filter_fields: dict[str, FilterField],
+        format_fields: dict[str, FormatField],
+    ) -> None:
+        self.validate_filter(clean_data_row[6], line_number, filter_fields, validation_mode)
+        self.validate_info(clean_data_row[7], line_number, info_fields, validation_mode)
+
+        if include_format:
+            self.validate_format(clean_data_row[8], line_number, format_fields, validation_mode)
+            self.validate_sample_columns(clean_data_row[9:], line_number)
+        else:
+            self.validate_sample_columns(clean_data_row[8:], line_number)
+
     def validate_data_lines(
         self,
         data_matrix: list[list[str]],
@@ -163,6 +332,7 @@ class VcfValidator(BaseValidator):
         line_number: int,
         info: tuple[dict[str, InfoField], dict[str, FilterField], dict[str, FormatField], dict[str, AltField]],
         include_format: bool = True,
+        validation_mode: ValidationMode = ValidationMode.STRICT,
     ) -> None:
         """Validate VCF data lines."""
         info_fields, filter_fields, format_fields, _alt_info = info
@@ -170,50 +340,20 @@ class VcfValidator(BaseValidator):
         # Process data lines
         for data_row in data_matrix:
             line_number += 1
-            if not data_row:
+            clean_data_row = self._validate_row_shape(data_row, column_count, line_number, include_format)
+            if clean_data_row is None:
                 continue
 
-            if data_row[0].startswith("#"):
-                self.logger.error(
-                    f"File %s contains an unexpected header line at line {line_number}: {data_row}. Header lines should only be at the top of the file.",
-                    self.filename,
-                )
-
-            if len(data_row) != column_count:
-                self.logger.error(
-                    f"File %s contains a data line with {len(data_row)} columns at line {line_number}, but {column_count} columns are expected: {data_row}",
-                    self.filename,
-                )
-
-            clean_data_row = [col.strip() for col in data_row]
-
-            if include_format and len(clean_data_row) < 9:
-                self.logger.error(
-                    f"File %s contains a data line with fewer than 9 columns at line {line_number}: {data_row}",
-                    self.filename,
-                )
-                continue
-            elif not include_format and len(clean_data_row) < 8:
-                self.logger.error(
-                    f"File %s contains a data line with fewer than 8 columns at line {line_number}: {data_row}",
-                    self.filename,
-                )
-                continue
-
-            # Validate each required column by index
-            self.validate_chrom(clean_data_row[0], line_number)
-            self.validate_pos(clean_data_row[1], line_number)
-            self.validate_id(clean_data_row[2], line_number)
-            self.validate_ref(clean_data_row[3], line_number)
-            self.validate_alt(clean_data_row[4], line_number)
-            self.validate_qual(clean_data_row[5], line_number)
-            self.validate_filter(clean_data_row[6], line_number, filter_fields)
-            self.validate_info(clean_data_row[7], line_number, info_fields)
-            if include_format:
-                self.validate_format(clean_data_row[8], line_number, format_fields)
-                self.validate_sample_columns(clean_data_row[9:], line_number)
-            else:
-                self.validate_sample_columns(clean_data_row[8:], line_number)
+            self._validate_required_row_fields(clean_data_row, line_number)
+            self._validate_row_cross_references(
+                clean_data_row,
+                line_number,
+                include_format,
+                validation_mode,
+                info_fields,
+                filter_fields,
+                format_fields,
+            )
 
     def validate_chrom(self, value: str, line_number: int) -> None:
         """
@@ -268,23 +408,9 @@ class VcfValidator(BaseValidator):
             self.logger.error("File %s contains an empty REF column at line %d", self.filename, line_number)
         if value == ".":
             return
+        self._report_allele_char_issues(value, line_number, "REF")
 
-        # all ACGTN are fine
-        # rest of the IUPAC codes are valid but should raise a warning
-        # rest should raise an error
-
-        invalid_chars = [c for c in value if c.upper() not in "ACGTN" and c not in ascii_letters + "-" + "*"]
-        ambiguous_chars = [c for c in value if c in ascii_letters + "-" + "*" and c.upper() not in "ACGTN"]
-
-        if not invalid_chars and not ambiguous_chars:
-            return
-        if not [c for c in invalid_chars if c not in ascii_letters + "-" + "*"]:
-            # Only ambiguous bases present
-            self.logger.warning("File %s contains ambiguous bases in REF column at line %d: '%s'", self.filename, line_number, value)
-        else:
-            self.logger.error("File %s contains invalid base(s) in REF column at line %d: '%s'", self.filename, line_number, value)
-
-    def validate_alt(self, value: str, line_number: int) -> None:
+    def validate_alt(self, value: str, line_number: int, validation_mode: ValidationMode = ValidationMode.LENIENT) -> None:
         """
         Validate alternative allele column.
         From the VCF specification: (String; no whitespace, commas, or angle-brackets are permitted in the ID String itself)
@@ -300,24 +426,16 @@ class VcfValidator(BaseValidator):
 
         if any(not allele for allele in alt_alleles):
             self.logger.error("File %s contains empty alleles in ALT column at line %d", self.filename, line_number)
-
         invalid_chars: list[str] = []
         ambiguous_chars: list[str] = []
         for allele in alt_alleles:
             allele = allele.strip()
             if allele == ".":
                 continue
-
-            invalid_chars.extend([c for c in allele if c.upper() not in "ACGTN" and c not in ascii_letters + "-" + "*"])
-            ambiguous_chars.extend([c for c in allele if c in ascii_letters + "-" + "*" and c.upper() not in "ACGTN"])
-
-        if not invalid_chars and not ambiguous_chars:
-            return
-        if not [c for c in invalid_chars if c not in ascii_letters + "-" + "*"]:
-            # Only ambiguous bases present
-            self.logger.warning("File %s contains ambiguous bases in ALT column at line %d: '%s'", self.filename, line_number, value)
-        else:
-            self.logger.error("File %s contains invalid base(s) in ALT column at line %d: '%s'", self.filename, line_number, value)
+            allele_invalid, allele_ambiguous = self._classify_allele_chars(allele, validation_mode)
+            invalid_chars.extend(allele_invalid)
+            ambiguous_chars.extend(allele_ambiguous)
+        self._report_allele_issue_vectors(invalid_chars, ambiguous_chars, value, line_number, "ALT")
 
     def validate_qual(self, value: str, line_number: int) -> None:
         """
@@ -339,13 +457,15 @@ class VcfValidator(BaseValidator):
         except ValueError:
             self.logger.error("File %s contains a non-numeric QUAL value at line %d: '%s'", self.filename, line_number, value)
 
-    def validate_filter(self, value: str, line_number: int, filter_fields: dict[str, FilterField]) -> None:
+    def validate_filter(self, value: str, line_number: int, filter_fields: dict[str, FilterField], validation_mode: ValidationMode) -> None:
         """
         Validate filter column.
         From the VCF specification: (String; no whitespace or semicolons permitted in the ID String itself).
         """
         if not value:
             self.logger.error("File %s contains an empty FILTER column at line %d", self.filename, line_number)
+        if validation_mode != ValidationMode.STRICT:
+            return
 
         valid_filters = set(filter_fields.keys()).union({"PASS", "."})
         filters = value.split(";")
@@ -359,7 +479,39 @@ class VcfValidator(BaseValidator):
                     line_number,
                 )
 
-    def validate_info(self, value: str, line_number: int, info_fields: dict[str, InfoField]) -> None:
+    def _validate_info_item_strict(self, item: str, line_number: int, valid_info_keys: set[str]) -> None:
+        stripped_item = item.strip()
+        if stripped_item == ".":
+            return
+
+        if "=" in stripped_item:
+            key, _ = stripped_item.split("=", 1)
+            self._validate_info_key_strict(key.strip(), line_number, valid_info_keys, is_flag=False)
+            return
+
+        self._validate_info_key_strict(stripped_item, line_number, valid_info_keys, is_flag=True)
+
+    def _validate_info_key_strict(self, key: str, line_number: int, valid_info_keys: set[str], is_flag: bool) -> None:
+        if key in valid_info_keys:
+            return
+
+        if is_flag:
+            self.logger.error(
+                "File %s contains unknown flag '%s' in INFO column at line %d. All INFO keys must be defined in the header or be '.'",
+                self.filename,
+                key,
+                line_number,
+            )
+            return
+
+        self.logger.error(
+            "File %s contains unknown key '%s' in INFO column at line %d. All INFO keys must be defined in the header or be '.'",
+            self.filename,
+            key,
+            line_number,
+        )
+
+    def validate_info(self, value: str, line_number: int, info_fields: dict[str, InfoField], validation_mode: ValidationMode) -> None:
         """
         Validate info column.
         From the VCF specification: (String, no whitespace, semicolons, or equals-signs permitted;
@@ -368,41 +520,25 @@ class VcfValidator(BaseValidator):
 
         if not value:
             self.logger.error("File %s contains an empty INFO column at line %d", self.filename, line_number)
+        if validation_mode != ValidationMode.STRICT:
+            return
         if value == "." and info_fields:
             self.logger.error("File %s contains '.' in INFO column at line %d but INFO fields are defined in the header", self.filename, line_number)
-        valid_info_keys = set(info_fields.keys()).union({"."})
-        items = value.split(";")
-        for item in items:
-            item = item.strip()
-            if item == ".":
-                continue
-            if "=" in item:
-                key, _ = item.split("=", 1)
-                key = key.strip()
-                if key not in valid_info_keys:
-                    self.logger.error(
-                        "File %s contains unknown key '%s' in INFO column at line %d. All INFO keys must be defined in the header or be '.'",
-                        self.filename,
-                        key,
-                        line_number,
-                    )
-            else:
-                key = item.strip()
-                if key not in valid_info_keys:
-                    self.logger.error(
-                        "File %s contains unknown flag '%s' in INFO column at line %d. All INFO keys must be defined in the header or be '.'",
-                        self.filename,
-                        key,
-                        line_number,
-                    )
 
-    def validate_format(self, value: str, line_number: int, format_fields: dict[str, FormatField]) -> None:
+        valid_info_keys = set(info_fields.keys()).union({"."})
+        for item in value.split(";"):
+            self._validate_info_item_strict(item, line_number, valid_info_keys)
+
+    def validate_format(self, value: str, line_number: int, format_fields: dict[str, FormatField], validation_mode: ValidationMode) -> None:
         """
         Validate format column.
         From the VCF specification: (colon-separated alphanumeric String).
         """
         if not value:
             self.logger.error("File %s contains an empty FORMAT column at line %d", self.filename, line_number)
+        if validation_mode != ValidationMode.STRICT:
+            return
+
         valid_format_keys = set(format_fields.keys())
         format_keys = value.split(":")
         for key in format_keys:

@@ -2,11 +2,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from biovalid.biovalidator import BioValidator
+from biovalid import BioValidator
 
 DATAPATH = Path("tests/data")
-
-BOOLEAN_FLAGS = ["--raise", "--verbose", "--version"]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+BOOLEAN_FLAGS = ["--raise", "--verbose", "--version", "--strict"]
 
 
 class End2EndTester:
@@ -38,10 +38,16 @@ class End2EndTester:
 
     def run_cli(self, file_path: str, optional_args: list[str] | None = None) -> subprocess.CompletedProcess[str]:
         """Run the CLI command for validation."""
-        args = [sys.executable, "-m", "biovalid", file_path]
+        args = [
+            sys.executable,
+            "-c",
+            "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module('biovalid', run_name='__main__')",
+            str(PROJECT_ROOT),
+            file_path,
+        ]
         if optional_args:
             args.extend(optional_args)
-        return subprocess.run(args, check=False, capture_output=True, text=True)
+        return subprocess.run(args, check=False, capture_output=True, text=True, cwd=PROJECT_ROOT)
 
 
 tester = End2EndTester()
@@ -57,7 +63,7 @@ def test_end2end() -> None:
         assert api_result is True, f"API validation failed for {file_path}"
 
     for file_path in unhappy_file_paths:
-        api_result = tester.run_api(file_path.as_posix())
+        api_result = tester.run_api(file_path.as_posix(), ["--strict"])
         assert api_result is False, f"API validation failed for {file_path}"
 
 
@@ -71,5 +77,7 @@ def test_end2end_cli() -> None:
         assert result.returncode == 0, f"CLI validation failed for {file_path}: {result.stderr}"
 
     for file_path in unhappy_file_paths:
-        result = tester.run_cli(file_path.as_posix())
-        assert result.returncode != 0, f"CLI validation should fail for {file_path}, but it passed: {result.stdout}"
+        result = tester.run_cli(file_path.as_posix(), ["--strict"])
+        output_text = result.stdout + result.stderr
+        assert result.returncode == 0, f"CLI should not raise without --raise for {file_path}: {output_text}"
+        assert "ERROR" in output_text, f"CLI did not report a validation error for {file_path}: {output_text}"

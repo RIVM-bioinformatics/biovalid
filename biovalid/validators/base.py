@@ -8,12 +8,11 @@ to provide file type-specific validation logic.
 
 import gzip
 import os
-from logging import Logger
+from io import BufferedIOBase, TextIOBase
 from pathlib import Path
-from typing import BinaryIO, cast
 
-from biovalid.domain.enum import CompressionType
-from biovalid.logger import setup_logging
+from biovalid.domain.enum import CompressionType, FileType, ValidationMode
+from biovalid.logger import ValidationLogger, setup_logging
 
 
 class BaseValidator:
@@ -29,12 +28,49 @@ class BaseValidator:
         Logger instance for recording validation events and errors.
     """
 
-    def __init__(self, filename: Path, logger: Logger | None = None) -> None:
+    def __init__(self, filename: Path, validation_mode: ValidationMode = ValidationMode.LENIENT, logger: ValidationLogger | None = None) -> None:
         self.filename = filename
+        self.validation_mode = validation_mode
         if not logger:
             self.logger = setup_logging()
         else:
             self.logger = logger
+
+    def open_file(self, force_binary: bool = False) -> BufferedIOBase | TextIOBase:
+        """
+        Checks whether the file is compressed and opens it accordingly.
+        """
+        is_compressed = FileType.is_compressed(self.filename)
+        if is_compressed and not CompressionType.check_compression_support(self.filename):
+            self.logger.error("File %s is compressed with an unsupported compression type.", self.filename)
+            raise RuntimeError(f"File {self.filename} is compressed with an unsupported compression type.")
+
+        is_binary = FileType.is_binary(self.filename)
+
+        if is_compressed and (is_binary or force_binary):
+            self.logger.debug(
+                "File %s is compressed with a supported compression type: %s, and is being opened in binary mode.",
+                self.filename,
+                CompressionType.from_path(self.filename).name,
+            )
+            return gzip.open(self.filename, "rb")
+
+        if is_compressed:
+            self.logger.debug(
+                "File %s is compressed with a supported compression type: %s, and is being opened in text mode.",
+                self.filename,
+                CompressionType.from_path(self.filename).name,
+            )
+            return gzip.open(self.filename, "rt", encoding="utf-8")
+
+        if is_binary or force_binary:
+            if is_binary:
+                self.logger.debug("File %s is a binary file, but not compressed.", self.filename)
+            if force_binary:
+                self.logger.debug("File %s is being opened in binary mode due to force_binary=True.", self.filename)
+            return self.filename.open("rb")
+
+        return self.filename.open("r", encoding="utf-8")
 
     def general_validation(self) -> None:
         """
@@ -54,37 +90,32 @@ class BaseValidator:
         if not os.access(self.filename, os.R_OK):
             self.logger.error("File %s is not readable.", self.filename)
 
-    def open_binary_stream(self) -> BinaryIO:
+    def validate_strict(self) -> None:
         """
-        Open the input file as a binary stream.
+        Validate the file in strict mode.
 
-        GZIP-compressed files are opened through gzip in streamed mode,
-        all other files are opened directly.
+        This method should be overridden by subclasses to implement
+        file type-specific validation logic. In strict mode, any validation
+        errors should raise exceptions or be logged as critical errors.
         """
-        try:
-            compression_type = CompressionType.from_path(self.filename)
-        except RuntimeError:
-            compression_type = None
+        raise NotImplementedError("Subclasses must implement validate_strict()")
 
-        if compression_type == CompressionType.GZIP:
-            return cast(BinaryIO, gzip.open(self.filename, "rb"))
-        return self.filename.open("rb")
+    def validate_lenient(self) -> None:
+        """
+        Validate the file in lenient mode.
+
+        This method should be overridden by subclasses to implement
+        file type-specific validation logic. In lenient mode, some
+        deviations from the specification may be tolerated, and not all
+        errors will raise exceptions.
+        """
+        raise NotImplementedError("Subclasses must implement validate_lenient()")
 
     def validate(self) -> None:
         """
-        Validate the given file.
-
-        Subclasses must implement this method to provide file type-specific
-        validation logic.
-
-        Parameters
-        ----------
-        path : Path
-            Path to the file to be validated.
-
-        Raises
-        ------
-        NotImplementedError
-            If the method is not implemented in a subclass.
+        Validate the file based on the specified validation mode.
         """
-        raise NotImplementedError("Subclasses must implement validate()")
+        if self.validation_mode == ValidationMode.STRICT:
+            self.validate_strict()
+        else:
+            self.validate_lenient()
