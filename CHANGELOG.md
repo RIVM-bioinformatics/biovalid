@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/RIVM-bioinformatics/biovalid/compare/biovalid-v0.5.0...biovalid-v0.6.0) (2026-12-29)
+
+
+### Features
+
+* update main to version 0.6 ([#18](https://github.com/RIVM-bioinformatics/biovalid/issues/18)) ([c1dc77f](https://github.com/RIVM-bioinformatics/biovalid/commit/c1dc77fab5fb9d104ccfc4e13c10648a3f2f62bb))
+
 ## [0.5.0](https://github.com/RIVM-bioinformatics/biovalid/compare/biovalid-v0.4.0...biovalid-v0.5.0) (2026-05-20)
 
 
