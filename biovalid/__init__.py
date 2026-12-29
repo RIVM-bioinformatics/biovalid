@@ -6,11 +6,14 @@ plugin-style validator architecture with no external dependencies.
 
 Basic usage:
     >>> from biovalid import BioValidator
-    >>> validator = BioValidator()
+    >>> validator = BioValidator()  # lenient mode (default)
     >>> validator.validate_files("data.fasta")
 
-    # For programmatic use with boolean return
-    >>> validator = BioValidator(bool_mode=True)
+    >>> strict_validator = BioValidator(strict=True)
+    >>> strict_validator.validate_files("data.fasta")
+
+    # Programmatic use returns True/False by default
+    >>> validator = BioValidator()
     >>> is_valid = validator.validate_files("data.fasta")
 
 Supported file types:

@@ -32,7 +32,7 @@
 
 ### Conda
 ```bash
-conda create -n biovalid python>=3.10
+conda create -n biovalid python>=3.11
 conda activate biovalid
 pip install biovalid
 ```
@@ -54,13 +54,22 @@ python3 -m biovalid --help
 * `-i, --input` Path to the file or directory to validate
 
 ### Optional parameters
-* `-v, --verbose` Enable verbose logging
+* `-V, --verbose` Enable verbose logging
+* `-v, --version` Display the biovalid version
 * `-l, --log_file` Path to a log file
-* `-b, --bool_mode` Return True/False instead of raising exceptions
+* `-r, --recursive` Recursively validate files in directories
+* `-t, --threads` Number of threads to use for validation
+* `-R, --raise` Raise an exception when validation fails
+* `-s, --strict` Enable strict spec-compliant validation (default mode is lenient)
 
 ### Example command
 ```bash
 python3 -m biovalid -i /path/to/file.bam
+```
+
+### Strict validation command
+```bash
+python3 -m biovalid /path/to/file.vcf --strict
 ```
 
 ### Library usage
@@ -69,12 +78,16 @@ from biovalid import BioValidator
 
 validator = BioValidator(verbose=True)
 validator.validate_files("path/to/file")
+
+# Enable strict spec-compliant validation
+strict_validator = BioValidator(strict=True)
+strict_validator.validate_files("path/to/file")
 ```
 ---
 
 ## Output
 * **Logging:** Validation results and errors are printed to the console and optionally saved to a log file.
-* **Return values:** In bool mode, returns `True` if all files are valid, `False` otherwise.
+* **Return values:** Returns `True` if all files are valid, `False` otherwise.
 ---
 
 ## Issues

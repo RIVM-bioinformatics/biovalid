@@ -3,6 +3,10 @@
 ## Project Overview
 Biovalid is a lightweight Python library for validating bioinformatics files (FASTA, FASTQ, BAM, BAI, GFF). It's designed with no external dependencies and follows a plugin-style validator architecture.
 
+## Running commands
+Run python commands with `mamba run -n biovalid`.
+There are no dependencies. Dont install packages without asking.
+
 ## Core Architecture
 
 ### Validator Pattern
